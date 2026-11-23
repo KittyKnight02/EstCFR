@@ -30,8 +30,11 @@
 #'   Profile-likelihood CI. Count data need `delay_dist`; for a linelist the
 #'   onset-to-death delay is fitted from the data if `delay_dist` is `NULL`.}
 #'   \item{`"competing_risks"`}{Aalen-Johansen cumulative incidence of death with
-#'   recovery as a competing event. Greenwood-type variance; Wald CI (logit by
-#'   default) or bootstrap. Linelist only.}
+#'   recovery as a competing event. Greenwood-type variance. Confidence intervals
+#'   follow `survival::survfit()` (which gives the same estimate and variance for
+#'   competing risks): `"plain"` and `"loglog"` correspond to its `conf.type`
+#'   options of the same names; a bootstrap interval is also available. Linelist
+#'   only.}
 #'   \item{`"adapted_kaplan_meier"`}{Kaplan-Meier style estimator of Ghani et al.
 #'   (2005). Delta-method variance; Wald CI (logit by default). Linelist only.}
 #'   \item{`"parametric_mixture"`}{Mixture model of Ghani et al. (2005): death
@@ -49,11 +52,13 @@
 #'   returning the cumulative distribution function of the onset-to-death delay
 #'   at a vector of (whole) days, e.g. `function(x) pgamma(x, shape = 2, scale = 5)`.
 #'   If "estimate" and the data are a linelist, a distribution of family
-#'   `parametric_delay_type` is fitted to the observed onset-to-death delays.
+#'   `parametric_delay_type` is fitted to the observed onset-to-death delays. This
+#'   distribution may be biased early in the outbreak towards shorter delays as longer
+#'   delays have not yet been observed and may have high uncertainty.
 #'   Note that delay distributions used must reflect the
-#'   start date chosen (e.g. use a first report to death delay for death if start
-#'   date = first report). Where possible the delay distribution estimate should be from
-#'   the same outbreak.
+#'   start date chosen when preparing dataset (e.g. use a first report to death delay
+#'   for death if start date = first report). Where possible the delay distribution
+#'   estimate should be from the same outbreak.
 #' @param parametric_delay_type Family of the parametric delay distribution,
 #'   one of "gamma", "weibull" or "lognormal". Used by "parametric_mixture", and
 #'   by "delay_adjusted" when the delay is fitted from a linelist.
@@ -63,19 +68,22 @@
 #'     \item `"naive"`, `"resolved"`: `"clopper_pearson"` (exact) or `"jeffreys"`
 #'       (Bayesian interval from a Beta(0.5, 0.5) prior; narrower).
 #'     \item `"delay_adjusted"`: `"profile_likelihood"`.
-#'     \item `"competing_risks"`: `"logit"` (Wald on the logit scale), `"wald"`
-#'       (untransformed Wald, clipped to 0-1), `"loglog"` (Wald on the
-#'       log(-log(1 - CFR)) scale) or `"bootstrap"` (percentile interval from 1000
-#'       resamples of cases; set a seed for reproducibility).
-#'     \item `"adapted_kaplan_meier"`, as in the Stata module casefat: `"logit"`,
-#'       `"wald"` (module option `untrans`), `"greenwood_logit"` and
-#'       `"greenwood_wald"` (module option `greenwood`, which swaps the covariance
-#'       of the survival curve for the Greenwood one).
+#'     \item `"competing_risks"`: following `survival::survfit()`, `"plain"`
+#'       (untransformed Wald, clipped to 0-1, as `conf.type = "plain"`) or
+#'       `"loglog"` (Wald on the log(-log(CFR)) scale, as `conf.type = "log-log"`),
+#'       or `"bootstrap"` (percentile interval from 1000 resamples of cases; set a
+#'       seed for reproducibility).
+#'     \item `"adapted_kaplan_meier"`: `"logit"`,`"wald"`, `"greenwood_logit"` and `"greenwood_wald"`,
+#'      following options in the Ghani et al. (2005) paper.
 #'     \item `"parametric_mixture"`: `"likelihood_ratio"`.
 #'   }
-#' @param time_points Time point at which to calculate CFR. Either input as vector of
-#'   dates of class Date (see as.Date()) or "final" to mean last date in dataset.
-#'   Only data available on or before each date are used.
+#' @param time_points Time point(s) at which to calculate CFR. Either a vector of
+#'   dates of class Date (see as.Date()), "final" for the last date in the dataset,
+#'   or "all" to re-estimate at every date: every date in the data for count data, and
+#'   every calendar day from the first start date to the last outcome date for a
+#'   linelist. Only data available on or before each date are used. "all" can be slow
+#'   for the slower methods (`"parametric_mixture"` and the bootstrap), and
+#'   early dates with too little data give `NA` with a warning.
 #' @param alpha Significance level; 0.05 gives 95% confidence intervals.
 #' @return A data frame with one row per time point and columns `time_point`,
 #'   `method`, `cfr`, `ci_lower` and `ci_upper`. Values are `NA` (with a warning)
@@ -122,7 +130,7 @@ estimate_cfr <- function(data,
     naive = binomial_cis,
     resolved = binomial_cis,
     delay_adjusted = "profile_likelihood",
-    competing_risks = c("logit", "wald", "loglog", "bootstrap"),
+    competing_risks = c("plain", "loglog", "bootstrap"),
     adapted_kaplan_meier = c("logit", "wald", "greenwood_logit", "greenwood_wald"),
     parametric_mixture = "likelihood_ratio"
   )
@@ -284,8 +292,12 @@ resolve_time_points <- function(time_points, data, dataset_type) {
   if (is.character(time_points) && length(time_points) == 1 && time_points == "final") {
     return(last)
   }
+  if (is.character(time_points) && length(time_points) == 1 && time_points == "all") {
+    # count data: every date in the data; linelist: every calendar day until the last outcome
+    return(if (dataset_type == "count") data$date else seq(first, last, by = "day"))
+  }
   if (!inherits(time_points, "Date") || length(time_points) == 0 || anyNA(time_points)) {
-    stop('`time_points` must be "final" or a vector of dates of class Date.', call. = FALSE)
+    stop('`time_points` must be "final", "all" or a vector of dates of class Date.', call. = FALSE)
   }
   if (any(time_points < first)) {
     stop("`time_points` contains a date before the start of the data (", first, ").",
@@ -504,7 +516,7 @@ aalen_johansen_death <- function(times, events, variance = TRUE) {
   c(estimate = x[2], variance = if (variance) max(Sigma[2, 2], 0) else NA_real_)
 }
 
-# CI_method: "logit" (default), "wald", "loglog" or "bootstrap".
+# CI_method: "plain" (default), "loglog" (both as in survival::survfit) or "bootstrap".
 cfr_competing_risks <- function(data, CI_method, alpha, n_boot = 1000){
   times <- data$time
   events <- data$event
@@ -525,16 +537,14 @@ cfr_competing_risks <- function(data, CI_method, alpha, n_boot = 1000){
       unname(aalen_johansen_death(times[idx], events[idx], variance = FALSE)["estimate"])
     }, numeric(1))
     ci <- unname(stats::quantile(boot, c(alpha / 2, 1 - alpha / 2), na.rm = TRUE))
-  } else if (CI_method == "wald") {
+  } else if (CI_method == "plain") {
     ci <- pmin(pmax(estimate + c(-1, 1) * z * se, 0), 1)
-  } else if (CI_method == "loglog") {
-    # g(p) = log(-log(1 - p)) is increasing, so the limits map straight back
-    se_g <- se / ((1 - p) * -log(1 - p))
-    g <- log(-log(1 - p))
-    ci <- 1 - exp(-exp(g + c(-1, 1) * z * se_g))
   } else {
-    se_logit <- se / (p * (1 - p))
-    ci <- plogis(qlogis(p) + c(-1, 1) * z * se_logit)
+    # "loglog", as survfit's conf.type = "log-log": g(p) = log(-log(p)) is decreasing,
+    # so the limits swap when mapped back
+    se_g <- se / (p * -log(p))
+    g <- log(-log(p))
+    ci <- sort(exp(-exp(g + c(-1, 1) * z * se_g)))
   }
   list(CFR = estimate, ci_lower = ci[1], ci_upper = ci[2])
 }

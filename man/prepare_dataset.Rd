@@ -17,6 +17,8 @@ prepare_dataset(
   start_date = "start_date",
   outcome_date = "outcome_date",
   event = "event",
+  death_date = NULL,
+  recovery_date = NULL,
   death_label = "death",
   recovery_label = "recovery"
 )
@@ -52,6 +54,13 @@ out if your data have no recoveries.}
 \code{data} holding the date the case started (onset or first report), the date of its
 outcome, and what the outcome was.}
 
+\item{death_date, recovery_date}{Linelist only: use these instead of \code{outcome_date}
+and \code{event} if your data have one date column for deaths and another for
+recoveries. Give the name of either or both columns. A case with a death date is a
+death, one with only a recovery date is a recovery, and one with neither has no
+outcome yet. A case with both dates is an error.
+\code{outcome_date}, \code{event}, \code{death_label} and \code{recovery_label} are then not used.}
+
 \item{death_label, recovery_label}{Linelist only: the values in the \code{event} column
 that mean death and recovery respectively. Can be vectors, e.g. \code{c("died", "dead")}. Matching
 ignores case and surrounding spaces.}
@@ -71,7 +80,9 @@ For count data, columns are renamed, dates parsed, rows sorted by date and, if
 the counts are per-day (\code{cumulative = FALSE}), converted to cumulative counts.
 
 For a linelist, columns are renamed, dates parsed and outcomes recoded to
-\code{"death"}, \code{"recovery"} or \code{NA} (no outcome yet). Outcome values other than the
+\code{"death"}, \code{"recovery"} or \code{NA} (no outcome yet). If your data have separate death
+and recovery date columns (\code{death_date}, \code{recovery_date}) instead of an outcome
+date and outcome type, these are combined into \code{outcome_date} and \code{event}. Outcome values other than the
 death and recovery labels you give are treated as "no outcome yet" and reported in
 a message. Cases with a missing start date or an outcome date before the start
 date are dropped with a warning. Note that delay distributions used must reflect the

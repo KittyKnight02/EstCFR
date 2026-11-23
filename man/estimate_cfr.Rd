@@ -28,11 +28,13 @@ the "Data formats" section.}
 returning the cumulative distribution function of the onset-to-death delay
 at a vector of (whole) days, e.g. \code{function(x) pgamma(x, shape = 2, scale = 5)}.
 If "estimate" and the data are a linelist, a distribution of family
-\code{parametric_delay_type} is fitted to the observed onset-to-death delays.
+\code{parametric_delay_type} is fitted to the observed onset-to-death delays. This
+distribution may be biased early in the outbreak towards shorter delays as longer
+delays have not yet been observed and may have high uncertainty.
 Note that delay distributions used must reflect the
-start date chosen (e.g. use a first report to death delay for death if start
-date = first report). Where possible the delay distribution estimate should be from
-the same outbreak.}
+start date chosen when preparing dataset (e.g. use a first report to death delay
+for death if start date = first report). Where possible the delay distribution
+estimate should be from the same outbreak.}
 
 \item{parametric_delay_type}{Family of the parametric delay distribution,
 one of "gamma", "weibull" or "lognormal". Used by "parametric_mixture", and
@@ -44,20 +46,23 @@ default) uses the first option listed for the method:
 \item \code{"naive"}, \code{"resolved"}: \code{"clopper_pearson"} (exact) or \code{"jeffreys"}
 (Bayesian interval from a Beta(0.5, 0.5) prior; narrower).
 \item \code{"delay_adjusted"}: \code{"profile_likelihood"}.
-\item \code{"competing_risks"}: \code{"logit"} (Wald on the logit scale), \code{"wald"}
-(untransformed Wald, clipped to 0-1), \code{"loglog"} (Wald on the
-log(-log(1 - CFR)) scale) or \code{"bootstrap"} (percentile interval from 1000
-resamples of cases; set a seed for reproducibility).
-\item \code{"adapted_kaplan_meier"}, as in the Stata module casefat: \code{"logit"},
-\code{"wald"} (module option \code{untrans}), \code{"greenwood_logit"} and
-\code{"greenwood_wald"} (module option \code{greenwood}, which swaps the covariance
-of the survival curve for the Greenwood one).
+\item \code{"competing_risks"}: following \code{survival::survfit()}, \code{"plain"}
+(untransformed Wald, clipped to 0-1, as \code{conf.type = "plain"}) or
+\code{"loglog"} (Wald on the log(-log(CFR)) scale, as \code{conf.type = "log-log"}),
+or \code{"bootstrap"} (percentile interval from 1000 resamples of cases; set a
+seed for reproducibility).
+\item \code{"adapted_kaplan_meier"}: \code{"logit"},\code{"wald"}, \code{"greenwood_logit"} and \code{"greenwood_wald"},
+following options in the Ghani et al. (2005) paper.
 \item \code{"parametric_mixture"}: \code{"likelihood_ratio"}.
 }}
 
-\item{time_points}{Time point at which to calculate CFR. Either input as vector of
-dates of class Date (see as.Date()) or "final" to mean last date in dataset.
-Only data available on or before each date are used.}
+\item{time_points}{Time point(s) at which to calculate CFR. Either a vector of
+dates of class Date (see as.Date()), "final" for the last date in the dataset,
+or "all" to re-estimate at every date: every date in the data for count data, and
+every calendar day from the first start date to the last outcome date for a
+linelist. Only data available on or before each date are used. "all" can be slow
+for the slower methods (\code{"parametric_mixture"} and the bootstrap), and
+early dates with too little data give \code{NA} with a warning.}
 
 \item{alpha}{Significance level; 0.05 gives 95\% confidence intervals.}
 }
@@ -101,8 +106,11 @@ weighted by the probability that their outcome would be known by now.
 Profile-likelihood CI. Count data need \code{delay_dist}; for a linelist the
 onset-to-death delay is fitted from the data if \code{delay_dist} is \code{NULL}.}
 \item{\code{"competing_risks"}}{Aalen-Johansen cumulative incidence of death with
-recovery as a competing event. Greenwood-type variance; Wald CI (logit by
-default) or bootstrap. Linelist only.}
+recovery as a competing event. Greenwood-type variance. Confidence intervals
+follow \code{survival::survfit()} (which gives the same estimate and variance for
+competing risks): \code{"plain"} and \code{"loglog"} correspond to its \code{conf.type}
+options of the same names; a bootstrap interval is also available. Linelist
+only.}
 \item{\code{"adapted_kaplan_meier"}}{Kaplan-Meier style estimator of Ghani et al.
 (2005). Delta-method variance; Wald CI (logit by default). Linelist only.}
 \item{\code{"parametric_mixture"}}{Mixture model of Ghani et al. (2005): death

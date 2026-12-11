@@ -19,18 +19,24 @@ estimate_cfr(
 \item{data}{Dataset of the form outputted by the function prepare_dataset; see
 the "Data formats" section.}
 
-\item{method}{One of "naive", "resolved", "delay_adjusted", "competing_risks",
-"adapted_kaplan_meier", "parametric_mixture"}
+\item{method}{One or more of "naive", "resolved", "delay_adjusted", "competing_risks",
+"adapted_kaplan_meier", "parametric_mixture", e.g.
+\code{c("naive", "competing_risks")}. The dataset must suit every method given; if it
+does not, nothing is calculated and you get an error. If the data have no recoveries,
+"resolved" and "competing_risks" still run but give a warning: every known outcome
+is a death, so their CFR is 1 and not informative.}
 
 \item{dataset_type}{One of "count" (cumulative counts of cases and deaths) or "linelist"}
 
 \item{delay_dist}{Delay distribution used for "delay_adjusted": a function
 returning the cumulative distribution function of the onset-to-death delay
 at a vector of (whole) days, e.g. \code{function(x) pgamma(x, shape = 2, scale = 5)}.
-If "estimate" and the data are a linelist, a distribution of family
-\code{parametric_delay_type} is fitted to the observed onset-to-death delays. This
-distribution may be biased early in the outbreak towards shorter delays as longer
-delays have not yet been observed and may have high uncertainty.
+If \code{NULL} (the default) and the data are a linelist, a distribution of family
+\code{parametric_delay_type} is estimated from the observed start-to-death delays in
+the data. For count data there are no individual delays, so a function must be
+given. An estimated distribution may be biased early in the outbreak towards
+shorter delays, as longer delays have not yet been observed, and may have high
+uncertainty.
 Note that delay distributions used must reflect the
 start date chosen when preparing dataset (e.g. use a first report to death delay
 for death if start date = first report). Where possible the delay distribution
@@ -41,7 +47,10 @@ one of "gamma", "weibull" or "lognormal". Used by "parametric_mixture", and
 by "delay_adjusted" when the delay is fitted from a linelist.}
 
 \item{CI_method}{Method used to calculate confidence intervals. \code{NULL} (the
-default) uses the first option listed for the method:
+default) uses the first option listed for each method. With several methods you
+can give a single option, which must be valid for every method, or a vector named
+by method, e.g. \code{c(naive = "jeffreys", competing_risks = "loglog")}; methods
+not named use their default. The options are:
 \itemize{
 \item \code{"naive"}, \code{"resolved"}: \code{"clopper_pearson"} (exact) or \code{"jeffreys"}
 (Bayesian interval from a Beta(0.5, 0.5) prior; narrower).
@@ -67,15 +76,17 @@ early dates with too little data give \code{NA} with a warning.}
 \item{alpha}{Significance level; 0.05 gives 95\% confidence intervals.}
 }
 \value{
-A data frame with one row per time point and columns \code{time_point},
-\code{method}, \code{cfr}, \code{ci_lower} and \code{ci_upper}. Values are \code{NA} (with a warning)
+A data frame with one row per method and time point (all the time points of
+the first method, then of the next) and columns \code{time_point},
+\code{method}, \code{cfr}, \code{ci_lower} and \code{ci_upper}. It can be given straight to
+\code{\link[=plot_cfr]{plot_cfr()}}. Values are \code{NA} (with a warning)
 when the method cannot be applied to the data, for example when no
 recoveries have been observed.
 }
 \description{
-Takes a dataset and a method and returns an estimate of the CFR together with
-a lower and upper confidence limit, optionally recalculated at several time
-points.
+Takes a dataset and one or more methods and returns an estimate of the CFR together
+with a lower and upper confidence limit for each, optionally recalculated at
+several time points.
 }
 \section{Data formats}{
 
@@ -129,4 +140,5 @@ counts <- data.frame(
 )
 estimate_cfr(counts, method = "naive")
 estimate_cfr(counts, method = "resolved")
+estimate_cfr(counts, method = c("naive", "resolved"))
 }

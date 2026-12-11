@@ -20,7 +20,14 @@ prepare_dataset(
   death_date = NULL,
   recovery_date = NULL,
   death_label = "death",
-  recovery_label = "recovery"
+  recovery_label = "recovery",
+  case_type = NULL,
+  case_types = NULL,
+  remove_rows = NULL,
+  drop_no_start = TRUE,
+  drop_no_outcome = FALSE,
+  fill_blanks = FALSE,
+  long_format = NULL
 )
 }
 \arguments{
@@ -64,11 +71,60 @@ outcome yet. A case with both dates is an error.
 \item{death_label, recovery_label}{Linelist only: the values in the \code{event} column
 that mean death and recovery respectively. Can be vectors, e.g. \code{c("died", "dead")}. Matching
 ignores case and surrounding spaces.}
+
+\item{case_type, case_types}{Linelist only. \code{case_type} is the name of a column holding
+the type of each case, e.g. "confirmed", "probable" or "suspected".
+\code{case_types} is which types to keep, as one value or several, e.g.
+\code{c("confirmed", "probable")}; the kept cases are analysed together as one dataset.
+Matching ignores case and surrounding spaces, and the values in the output use
+your spelling from \code{case_types}. Cases of any other type, or with no type, are
+left out, with a message saying how many. If you give \code{case_type} but not
+\code{case_types}, all cases are kept and the type is just carried into the output. The
+default \code{NULL} ignores case type altogether. Not available for count data
+(prepare one dataset per case type instead).}
+
+\item{remove_rows}{Rows of \code{data} to leave out, as row numbers (row 1 is the first row of
+your data frame, below the column names). Use it for rows that are not data, such as
+a second header row of column codes or notes, or for a few early rows you do not
+want to use. Done first, before anything else, so these rows can contain anything.
+\code{NULL} (the default) removes nothing.}
+
+\item{drop_no_start, drop_no_outcome}{Linelists only. \code{drop_no_start = TRUE} (the
+default) leaves out, with a warning, cases with no start date; \code{FALSE} stops with an
+error instead, since \code{estimate_cfr()} cannot use a case without a start date.
+\code{drop_no_outcome = FALSE} (the default) keeps cases with no outcome date as
+"no outcome yet"; \code{TRUE} leaves them out (with a message), so only cases with a
+known death or recovery remain.}
+
+\item{fill_blanks}{Count data only. \code{FALSE} (the default) stops with an error if a count
+is blank (\code{NA}). \code{TRUE} fills blanks in the following way: for cumulative
+counts the previous value is carried forward (0 before the first value); for per-day
+counts a blank is taken to be 0. A message says how many were filled. Use with care:
+a column that is mostly blank (e.g. recoveries reported only occasionally) becomes
+a flat series, which can make the "resolved" CFR meaningless.}
+
+\item{long_format}{Count data only. Use if your counts are in "long" format: one row
+per measurement (a date, a place, what was measured and a value) rather than one
+row per date. Give a list saying how to read it:
+\itemize{
+\item \code{measure_column} (default \code{"measure"}) and \code{value_column} (default \code{"value"}): the
+columns holding what was measured and the number;
+\item \code{cases}, \code{deaths} and (optional) \code{recoveries}: the entries of \code{measure_column}
+that are the cases, deaths and recoveries;
+\item \code{keep} (optional): a named list of columns and the values to keep, e.g.
+\code{list(case_classification = "confirmed")}, to use only some rows.
+}
+
+Rows are kept as asked, then the values are added up for each date to give one row
+per date; \code{date} names the date column. For example, if the file has one row per
+place per date, the places are added together. Dates where a measure has no row
+are blank (see \code{fill_blanks}). \code{cases_total}, \code{deaths_total} and \code{recoveries_total}
+are ignored. \code{NULL} (the default) means your data are already one row per date.}
 }
 \value{
 A data frame ready for \code{\link[=estimate_cfr]{estimate_cfr()}}. For count data: columns \code{date},
 \code{cases_total}, \code{deaths_total} and, if given, \code{recoveries_total}. For a linelist:
-\code{start_date}, \code{outcome_date} and \code{event}.
+\code{start_date}, \code{outcome_date} and \code{event}, and \code{case_type} if you gave \code{case_type}.
 }
 \description{
 Takes a dataset with your own column names and date format and returns a data
@@ -85,7 +141,8 @@ and recovery date columns (\code{death_date}, \code{recovery_date}) instead of a
 date and outcome type, these are combined into \code{outcome_date} and \code{event}. Outcome values other than the
 death and recovery labels you give are treated as "no outcome yet" and reported in
 a message. Cases with a missing start date or an outcome date before the start
-date are dropped with a warning. Note that delay distributions used must reflect the
+date are dropped with a warning (see \code{drop_no_start}). Cases with no outcome date are
+kept as "no outcome yet" unless \code{drop_no_outcome = TRUE}. Note that delay distributions used must reflect the
 start date chosen (e.g. use a first report to death delay for death if start
 date = first report). Where possible the delay distribution estimate should be from
 the same outbreak as the data.

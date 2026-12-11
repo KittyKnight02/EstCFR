@@ -11,6 +11,11 @@
 #'   point with its confidence interval as a vertical bar. Axis labels are either method,
 #'   or names given in the list cfr_estimates inputted.
 #'
+#' For `"by_date"` there are two optional extras. Give your dataset as `data` to add a
+#' cumulative outbreak curve underneath (cumulative cases, deaths and, if there are
+#' any, recoveries, on the same dates axis). Set `separate = TRUE` to draw each method
+#' in its own panel, stacked above the curve, instead of all together.
+#'
 #' To compare methods, run [estimate_cfr()] once per method and give the results as a
 #' list (see the examples). If the list is named, the names are used in place of the
 #' method names, so you can also compare different settings of one method (for example
@@ -27,14 +32,30 @@
 #'   `c(naive = "grey40", resolved = "blue")`, which must cover every method in `cfr`,
 #'   or an unnamed vector, used for the methods in the order they first appear in `cfr`.
 #' @param ylim Range of the y axis, as `c(lower, upper)`. The default `c(0, 1)` shows
-#'   the whole possible range of the CFR, so plots are comparable; use something
-#'   narrower, e.g. `c(0.4, 0.8)`, to zoom in. Values outside it are cut off.
+#'   the whole possible range of the CFR so plots are comparable. Values outside it are cut off.
 #' @param dashed_ci `"by_date"` only. If `FALSE` (the default), the confidence interval
 #'   is a shaded band. If `TRUE`, the band is made lighter and its edges are drawn as
 #'   dashed lines in the method's colour, which makes overlapping intervals easier to
 #'   tell apart. Ignored if `plot_ci = FALSE`.
+#' @param data `"by_date"` only. The dataset the estimates came from, in the form made by
+#'   [prepare_dataset()] (count or linelist, found from its columns). If given, a
+#'   cumulative outbreak curve is drawn underneath, using all of the data, not just
+#'   what was known at each time point. For a linelist, cases are counted on their start
+#'   date and deaths and recoveries on their outcome date; for count data the
+#'   cumulative counts are drawn as they are. Recoveries are drawn only if there are
+#'   any. The default `NULL` draws no curve.
+#' @param separate `"by_date"` only. If `TRUE`, each method (or each name, if you named
+#'   the list) is drawn in its own panel, one above another on a shared dates axis. The
+#'   default `FALSE` draws all methods in one panel.
+#' @param date_range `"by_date"` only. Optionally limit the dates a method is drawn over,
+#'   e.g. where it is not meaningful. A named list with one entry per method (named as in
+#'   the results, or by your list names), each `c(from, to)`; use `NA` for no limit at one
+#'   end, e.g. `list(resolved = as.Date(c("2018-09-01", NA)))`. Methods not listed are drawn
+#'   over all their dates. Only the plot is affected, not the estimates. The default
+#'   `NULL` limits nothing.
 #' @return `NULL`, invisibly. The plot is drawn as a side effect.
 #' @importFrom graphics plot axis axis.Date polygon lines points segments arrows legend par
+#' @importFrom graphics layout mtext
 #' @importFrom grDevices adjustcolor hcl.colors
 #' @export
 #' @examples
@@ -50,6 +71,12 @@
 #' over_time <- estimate_cfr(cases, "naive", dataset_type = "linelist", time_points = "all")
 #' plot_cfr(over_time)
 #'
+#' # with the outbreak curve underneath, and each method in its own panel
+#' several <- estimate_cfr(cases, c("naive", "resolved"), dataset_type = "linelist",
+#'                         time_points = "all")
+#' plot_cfr(several, data = cases)
+#' plot_cfr(several, data = cases, separate = TRUE)
+#'
 #' # several methods at the final time point
 #' both <- list(estimate_cfr(cases, "naive", dataset_type = "linelist"),
 #'              estimate_cfr(cases, "resolved", dataset_type = "linelist"),
@@ -61,7 +88,8 @@
 #'               Jeffreys = estimate_cfr(cases, "naive", "linelist", CI_method = "jeffreys")),
 #'          type = "once")
 plot_cfr <- function(cfr_estimates, plot_ci = TRUE, type = "by_date", colours = NULL,
-                     ylim = c(0, 1), dashed_ci = FALSE) {
+                     ylim = c(0, 1), dashed_ci = FALSE, data = NULL, separate = FALSE,
+                     date_range = NULL) {
   cfr <- combine_results(cfr_estimates)
   if (!is.logical(plot_ci) || length(plot_ci) != 1 || is.na(plot_ci)) {
     stop("`plot_ci` must be TRUE or FALSE.", call. = FALSE)
@@ -71,6 +99,18 @@ plot_cfr <- function(cfr_estimates, plot_ci = TRUE, type = "by_date", colours = 
   }
   if (!is.character(type) || length(type) != 1 || !type %in% c("by_date", "once")) {
     stop('`type` must be "by_date" or "once".', call. = FALSE)
+  }
+  if (!is.logical(separate) || length(separate) != 1 || is.na(separate)) {
+    stop("`separate` must be TRUE or FALSE.", call. = FALSE)
+  }
+  if (type == "once" && (!is.null(data) || separate)) {
+    stop('`data` (the outbreak curve) and `separate` are only for `type = "by_date"`.',
+         call. = FALSE)
+  }
+  curve <- if (is.null(data)) NULL else outbreak_curve(data)
+  if (!is.null(date_range)) {
+    if (type == "once") stop("`date_range` is only for `type = \"by_date\"`.", call. = FALSE)
+    cfr <- restrict_dates(cfr, date_range)
   }
 
   if (!is.numeric(ylim) || length(ylim) != 2 || anyNA(ylim) || ylim[1] >= ylim[2]) {
@@ -87,7 +127,7 @@ plot_cfr <- function(cfr_estimates, plot_ci = TRUE, type = "by_date", colours = 
            '`time_points = "all"` (or several dates) in estimate_cfr(), or `type = "once"`.',
            call. = FALSE)
     }
-    plot_cfr_by_date(cfr, methods, cols, plot_ci, ylim, dashed_ci)
+    plot_cfr_by_date(cfr, methods, cols, plot_ci, ylim, dashed_ci, curve, separate)
   } else {
     if (n_times > 1) {
       stop('`type = "once"` needs a single time point, but `cfr` has ', n_times,
@@ -99,6 +139,39 @@ plot_cfr <- function(cfr_estimates, plot_ci = TRUE, type = "by_date", colours = 
   invisible(NULL)
 }
 
+
+# Keep, for each method named in `date_range`, only its time points inside the range.
+restrict_dates <- function(cfr, date_range) {
+  ok_list <- is.list(date_range) && !is.data.frame(date_range) && length(date_range) > 0 &&
+    !is.null(names(date_range)) && all(names(date_range) != "")
+  if (!ok_list) {
+    stop("`date_range` must be a named list with one entry per method, e.g. ",
+         "list(resolved = as.Date(c(\"2018-08-01\", \"2018-10-01\"))).", call. = FALSE)
+  }
+  unknown <- setdiff(names(date_range), unique(as.character(cfr$method)))
+  if (length(unknown) > 0) {
+    stop("`date_range` names not found in the results: ", paste(unknown, collapse = ", "),
+         ". Methods are: ", paste(unique(as.character(cfr$method)), collapse = ", "), ".",
+         call. = FALSE)
+  }
+  keep <- rep(TRUE, nrow(cfr))
+  for (m in names(date_range)) {
+    r <- date_range[[m]]
+    r <- tryCatch(as.Date(r), error = function(e) NULL)
+    if (is.null(r) || length(r) != 2 || (!is.na(r[1]) && !is.na(r[2]) && r[1] > r[2])) {
+      stop("`date_range$", m, "` must be two dates, c(from, to), with from <= to (use NA ",
+           "for no limit).", call. = FALSE)
+    }
+    rows <- as.character(cfr$method) == m
+    tp <- as.Date(cfr$time_point)
+    out <- (!is.na(r[1]) & tp < r[1]) | (!is.na(r[2]) & tp > r[2])
+    if (all(out[rows])) {
+      stop("No time points of `", m, "` fall inside its `date_range`.", call. = FALSE)
+    }
+    keep <- keep & !(rows & out)
+  }
+  cfr[keep, , drop = FALSE]
+}
 
 # Turn the `cfr` argument (a data frame or a list of them) into one data frame.
 combine_results <- function(cfr) {
@@ -177,12 +250,66 @@ method_colours <- function(methods, colours) {
 
 method_label <- function(x) gsub("_", " ", x)
 
-plot_cfr_by_date <- function(cfr, methods, cols, plot_ci, ylim, dashed_ci) {
-  op <- par(mar = c(4, 4, 4.5, 1))
-  on.exit(par(op))
-  plot(NA, xlim = range(cfr$time_point), ylim = ylim, xaxt = "n",
-       xlab = "Date", ylab = "CFR")
-  axis.Date(1, cfr$time_point)
+# Cumulative cases, deaths and recoveries by date, from a prepared dataset.
+outbreak_curve <- function(data) {
+  type <- if (is.data.frame(data) && all(c("start_date", "outcome_date", "event") %in% names(data))) {
+    "linelist"
+  } else if (is.data.frame(data) && all(c("date", "cases_total", "deaths_total") %in% names(data))) {
+    "count"
+  } else {
+    stop("`data` must be a dataset in the form made by prepare_dataset(): a count table ",
+         "(`date`, `cases_total`, `deaths_total`) or a linelist (`start_date`, ",
+         "`outcome_date`, `event`).", call. = FALSE)
+  }
+  check_dataset(data, type)
+
+  if (type == "count") {
+    rec <- if ("recoveries_total" %in% names(data)) data$recoveries_total else rep(NA_real_, nrow(data))
+    return(data.frame(date = data$date, cases = data$cases_total, deaths = data$deaths_total,
+                      recoveries = rec))
+  }
+  dates <- c(data$start_date, data$outcome_date)
+  days <- seq(min(dates, na.rm = TRUE), max(dates, na.rm = TRUE), by = "day")
+  daily <- function(x) cumsum(tabulate(match(x, days), length(days)))
+  died <- !is.na(data$event) & data$event == "death" & !is.na(data$outcome_date)
+  recovered <- !is.na(data$event) & data$event == "recovery" & !is.na(data$outcome_date)
+  data.frame(date = days, cases = daily(data$start_date),
+             deaths = daily(data$outcome_date[died]),
+             recoveries = daily(data$outcome_date[recovered]))
+}
+
+curve_colours <- c(cases = "#444444", deaths = "#d62728", recoveries = "#2ca02c")
+
+plot_cfr_by_date <- function(cfr, methods, cols, plot_ci, ylim, dashed_ci,
+                             curve = NULL, separate = FALSE) {
+  groups <- if (separate) as.list(methods) else list(methods)
+  has_curve <- !is.null(curve)
+  xlim <- range(c(cfr$time_point, curve$date))
+
+  # CFR panels (3 units high each) with the curve (1.4 units, or 1.8 under several panels)
+  heights <- c(rep(3, length(groups)), if (has_curve) if (separate) 1.8 else 1.4)
+  layout(matrix(seq_along(heights), ncol = 1), heights = heights)
+  old_mar <- par("mar")
+  on.exit({ layout(1); par(mar = old_mar) })
+
+  for (i in seq_along(groups)) {
+    last <- i == length(groups) && !has_curve
+    par(mar = c(if (last) 4 else 0.5, 4, if (i == 1 && !separate) 4.5 else 1.5, 1))
+    draw_cfr_panel(cfr, groups[[i]], cols, plot_ci, ylim, dashed_ci, xlim,
+                   show_dates = last, legend_above = !separate, label = separate)
+  }
+  if (has_curve) {
+    par(mar = c(4, 4, 2.5, 1))
+    draw_curve_panel(curve, xlim)
+  }
+}
+
+# One panel of CFR estimates for the given methods.
+draw_cfr_panel <- function(cfr, methods, cols, plot_ci, ylim, dashed_ci, xlim,
+                           show_dates, legend_above, label) {
+  plot(NA, xlim = xlim, ylim = ylim, xaxt = "n", xlab = if (show_dates) "Date" else "",
+       ylab = "CFR")
+  axis.Date(1, x = xlim, labels = show_dates, lwd = if (show_dates) 1 else 0, lwd.ticks = 1)
 
   for (m in methods) {
     d <- cfr[cfr$method == m, , drop = FALSE]
@@ -209,8 +336,30 @@ plot_cfr_by_date <- function(cfr, methods, cols, plot_ci, ylim, dashed_ci) {
     }
     lines(d$time_point, d$cfr, col = cols[[m]], lwd = 2)
   }
-  legend("top", legend = method_label(methods), col = cols[methods], lwd = 2,
-         ncol = min(3, length(methods)), bty = "n", inset = c(0, -0.2), xpd = TRUE)
+  if (legend_above) {
+    # centred above the panel, a fixed number of text lines up (so tall plots do not push it out)
+    usr <- par("usr")
+    legend(x = mean(usr[1:2]), y = usr[4] + 3.2 * par("cxy")[2], xjust = 0.5, yjust = 1,
+           legend = method_label(methods), col = cols[methods], lwd = 2,
+           ncol = min(3, length(methods)), bty = "n", xpd = NA)
+  } else if (label) {
+    legend("topleft", legend = method_label(methods), col = cols[methods], lwd = 2, bty = "n")
+  }
+}
+
+# The cumulative outbreak curve panel.
+draw_curve_panel <- function(curve, xlim) {
+  show <- c("cases", "deaths", if (any(curve$recoveries > 0, na.rm = TRUE)) "recoveries")
+  top <- max(unlist(curve[show]), na.rm = TRUE)
+  plot(NA, xlim = xlim, ylim = c(0, top), xaxt = "n", xlab = "Date", ylab = "Cumulative count")
+  axis.Date(1, x = xlim, lwd = 0, lwd.ticks = 1)   # the plot box is the axis line
+  for (k in show) lines(curve$date, curve[[k]], col = curve_colours[[k]], lwd = 2)
+  # legend above the panel, to the left, so it never covers the lines
+  usr <- par("usr")
+  legend(x = usr[1], y = usr[4] + 2.2 * par("cxy")[2], xjust = 0, yjust = 1,
+         legend = show, col = curve_colours[show], lwd = 2, ncol = length(show),
+         bty = "n", xpd = NA)
+  mtext("Cumulative epidemic curve", side = 3, adj = 1, cex = 0.8, line = 0.2)
 }
 
 plot_cfr_once <- function(cfr, methods, cols, plot_ci, ylim) {
@@ -224,8 +373,10 @@ plot_cfr_once <- function(cfr, methods, cols, plot_ci, ylim) {
   axis(1, at = x, labels = method_label(methods), las = 2)
   if (plot_ci) {
     ok <- !is.na(d$ci_lower) & !is.na(d$ci_upper)
-    arrows(x[ok], d$ci_lower[ok], x[ok], d$ci_upper[ok], angle = 90, code = 3,
-           length = 0.06, col = cols[methods][ok], lwd = 2)
+    # an interval of zero width (e.g. a CFR of exactly 1 with nothing censored) is just the point
+    wide <- ok & d$ci_upper > d$ci_lower
+    arrows(x[wide], d$ci_lower[wide], x[wide], d$ci_upper[wide], angle = 90, code = 3,
+           length = 0.06, col = cols[methods][wide], lwd = 2)
   }
   points(x, d$cfr, pch = 19, col = cols[methods], cex = 1.4)
 }

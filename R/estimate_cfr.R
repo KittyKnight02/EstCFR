@@ -1,8 +1,8 @@
 #' Estimate the case fatality ratio (CFR) of an outbreak.
 #'
-#' Takes a dataset and a method and returns an estimate of the CFR together with
-#' a lower and upper confidence limit, optionally recalculated at several time
-#' points.
+#' Takes a dataset and one or more methods and returns an estimate of the CFR together
+#' with a lower and upper confidence limit for each, optionally recalculated at
+#' several time points.
 #'
 #' @section Data formats:
 #' `estimate_cfr()` never modifies your data: if the data are not in the right
@@ -45,16 +45,22 @@
 #'
 #' @param data Dataset of the form outputted by the function prepare_dataset; see
 #'   the "Data formats" section.
-#' @param method One of "naive", "resolved", "delay_adjusted", "competing_risks",
-#'   "adapted_kaplan_meier", "parametric_mixture"
+#' @param method One or more of "naive", "resolved", "delay_adjusted", "competing_risks",
+#'   "adapted_kaplan_meier", "parametric_mixture", e.g.
+#'   `c("naive", "competing_risks")`. The dataset must suit every method given; if it
+#'   does not, nothing is calculated and you get an error. If the data have no recoveries,
+#'   "resolved" and "competing_risks" still run but give a warning: every known outcome
+#'   is a death, so their CFR is 1 and not informative.
 #' @param dataset_type One of "count" (cumulative counts of cases and deaths) or "linelist"
 #' @param delay_dist Delay distribution used for "delay_adjusted": a function
 #'   returning the cumulative distribution function of the onset-to-death delay
 #'   at a vector of (whole) days, e.g. `function(x) pgamma(x, shape = 2, scale = 5)`.
-#'   If "estimate" and the data are a linelist, a distribution of family
-#'   `parametric_delay_type` is fitted to the observed onset-to-death delays. This
-#'   distribution may be biased early in the outbreak towards shorter delays as longer
-#'   delays have not yet been observed and may have high uncertainty.
+#'   If `NULL` (the default) and the data are a linelist, a distribution of family
+#'   `parametric_delay_type` is estimated from the observed start-to-death delays in
+#'   the data. For count data there are no individual delays, so a function must be
+#'   given. An estimated distribution may be biased early in the outbreak towards
+#'   shorter delays, as longer delays have not yet been observed, and may have high
+#'   uncertainty.
 #'   Note that delay distributions used must reflect the
 #'   start date chosen when preparing dataset (e.g. use a first report to death delay
 #'   for death if start date = first report). Where possible the delay distribution
@@ -63,7 +69,10 @@
 #'   one of "gamma", "weibull" or "lognormal". Used by "parametric_mixture", and
 #'   by "delay_adjusted" when the delay is fitted from a linelist.
 #' @param CI_method Method used to calculate confidence intervals. `NULL` (the
-#'   default) uses the first option listed for the method:
+#'   default) uses the first option listed for each method. With several methods you
+#'   can give a single option, which must be valid for every method, or a vector named
+#'   by method, e.g. `c(naive = "jeffreys", competing_risks = "loglog")`; methods
+#'   not named use their default. The options are:
 #'   \itemize{
 #'     \item `"naive"`, `"resolved"`: `"clopper_pearson"` (exact) or `"jeffreys"`
 #'       (Bayesian interval from a Beta(0.5, 0.5) prior; narrower).
@@ -85,8 +94,10 @@
 #'   for the slower methods (`"parametric_mixture"` and the bootstrap), and
 #'   early dates with too little data give `NA` with a warning.
 #' @param alpha Significance level; 0.05 gives 95% confidence intervals.
-#' @return A data frame with one row per time point and columns `time_point`,
-#'   `method`, `cfr`, `ci_lower` and `ci_upper`. Values are `NA` (with a warning)
+#' @return A data frame with one row per method and time point (all the time points of
+#'   the first method, then of the next) and columns `time_point`,
+#'   `method`, `cfr`, `ci_lower` and `ci_upper`. It can be given straight to
+#'   [plot_cfr()]. Values are `NA` (with a warning)
 #'   when the method cannot be applied to the data, for example when no
 #'   recoveries have been observed.
 #' @importFrom stats pgamma pweibull plnorm dgamma dweibull dlnorm dbinom dpois
@@ -101,6 +112,7 @@
 #' )
 #' estimate_cfr(counts, method = "naive")
 #' estimate_cfr(counts, method = "resolved")
+#' estimate_cfr(counts, method = c("naive", "resolved"))
 estimate_cfr <- function(data,
                          method,
                          dataset_type = "count",
@@ -110,11 +122,13 @@ estimate_cfr <- function(data,
                          time_points = "final",
                          alpha = 0.05
                          ){
-  methods <- c("naive", "resolved", "delay_adjusted", "competing_risks",
-               "adapted_kaplan_meier", "parametric_mixture")
-  if (!is.character(method) || length(method) != 1 || !method %in% methods) {
-    stop("`method` must be one of: ", paste0('"', methods, '"', collapse = ", "), ".",
-         call. = FALSE)
+  if (!is.character(method) || length(method) == 0 || anyNA(method) ||
+      !all(method %in% cfr_methods)) {
+    stop("`method` must be one or more of: ",
+         paste0('"', cfr_methods, '"', collapse = ", "), ".", call. = FALSE)
+  }
+  if (anyDuplicated(method)) {
+    stop("`method` contains the same method more than once.", call. = FALSE)
   }
   if (!is.character(dataset_type) || length(dataset_type) != 1 ||
       !dataset_type %in% c("count", "linelist")) {
@@ -125,22 +139,7 @@ estimate_cfr <- function(data,
     stop('`parametric_delay_type` must be one of "gamma", "weibull" or "lognormal".',
          call. = FALSE)
   }
-  binomial_cis <- c("clopper_pearson", "jeffreys")
-  ci_options <- list(
-    naive = binomial_cis,
-    resolved = binomial_cis,
-    delay_adjusted = "profile_likelihood",
-    competing_risks = c("plain", "loglog", "bootstrap"),
-    adapted_kaplan_meier = c("logit", "wald", "greenwood_logit", "greenwood_wald"),
-    parametric_mixture = "likelihood_ratio"
-  )
-  allowed <- ci_options[[method]]
-  if (is.null(CI_method)) {
-    CI_method <- allowed[1]    # the first option is each method's default
-  } else if (!is.character(CI_method) || length(CI_method) != 1 || !CI_method %in% allowed) {
-    stop('For method "', method, '", `CI_method` must be NULL or one of: ',
-         paste0('"', allowed, '"', collapse = ", "), ".", call. = FALSE)
-  }
+  CI_method <- resolve_ci_methods(CI_method, method)
   if (!is.numeric(alpha) || length(alpha) != 1 || !is.finite(alpha) ||
       alpha <= 0 || alpha >= 1) {
     stop("`alpha` must be a single number strictly between 0 and 1.", call. = FALSE)
@@ -151,31 +150,104 @@ estimate_cfr <- function(data,
   }
 
   check_dataset(data, dataset_type)
-  check_method_inputs(data, dataset_type, method, delay_dist)
+  for (m in method) check_method_inputs(data, dataset_type, m, delay_dist)
+  warn_no_recoveries(data, dataset_type, method)
   time_points <- resolve_time_points(time_points, data, dataset_type)
 
-  rows <- lapply(time_points, function(tp) {
-    d <- data_at_time(data, dataset_type, tp)
-    res <- switch(method,
-      naive = cfr_naive(d, dataset_type, CI_method, alpha),
-      resolved = cfr_resolved(d, dataset_type, CI_method, alpha),
-      delay_adjusted = cfr_delay_adjusted(d, dataset_type, CI_method, alpha,
-                                          delay_dist, parametric_delay_type),
-      competing_risks = cfr_competing_risks(d, CI_method, alpha),
-      adapted_kaplan_meier = cfr_adapted_kaplan_meier(d, CI_method, alpha),
-      parametric_mixture = cfr_parametric_mixture(d, CI_method, alpha,
-                                                  parametric_delay_type)
-    )
-    data.frame(time_point = tp, method = method, cfr = res$CFR,
-               ci_lower = res$ci_lower, ci_upper = res$ci_upper)
+  rows <- lapply(method, function(m) {
+    ci <- CI_method[[m]]
+    rows_m <- lapply(time_points, function(tp) {
+      d <- data_at_time(data, dataset_type, tp)
+      res <- switch(m,
+        naive = cfr_naive(d, dataset_type, ci, alpha),
+        resolved = cfr_resolved(d, dataset_type, ci, alpha),
+        delay_adjusted = cfr_delay_adjusted(d, dataset_type, ci, alpha,
+                                            delay_dist, parametric_delay_type),
+        competing_risks = cfr_competing_risks(d, ci, alpha),
+        adapted_kaplan_meier = cfr_adapted_kaplan_meier(d, ci, alpha),
+        parametric_mixture = cfr_parametric_mixture(d, ci, alpha,
+                                                    parametric_delay_type)
+      )
+      data.frame(time_point = tp, method = m, cfr = res$CFR,
+                 ci_lower = res$ci_lower, ci_upper = res$ci_upper)
+    })
+    do.call(rbind, rows_m)
   })
-  do.call(rbind, rows)
+  out <- do.call(rbind, rows)
+  rownames(out) <- NULL
+  out
 }
 
 
 # ---------------------------------------------------------------------------
 # Input checking
 # ---------------------------------------------------------------------------
+
+# "resolved" and "competing_risks" compare deaths with recoveries. If the data have no
+# recoveries at all they still run, but the CFR comes out as 1 and means little: say so.
+warn_no_recoveries <- function(data, dataset_type, method) {
+  affected <- intersect(method, c("resolved", "competing_risks"))
+  if (length(affected) == 0) return(invisible(NULL))
+  none <- if (dataset_type == "linelist") {
+    !any(data$event == "recovery", na.rm = TRUE)
+  } else {
+    !any(data$recoveries_total > 0, na.rm = TRUE)
+  }
+  if (none) {
+    warning("The data have no recoveries, so ", paste0('"', affected, '"', collapse = " and "),
+            " cannot say anything useful: every known outcome is a death, so the CFR is ",
+            "1 (or close to it). Interpret with great care, or leave ",
+            if (length(affected) > 1) "these methods" else "this method", " out.", call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+cfr_methods <- c("naive", "resolved", "delay_adjusted", "competing_risks",
+                 "adapted_kaplan_meier", "parametric_mixture")
+
+# The confidence interval options of each method; the first is the default.
+cfr_ci_options <- list(
+  naive = c("clopper_pearson", "jeffreys"),
+  resolved = c("clopper_pearson", "jeffreys"),
+  delay_adjusted = "profile_likelihood",
+  competing_risks = c("plain", "loglog", "bootstrap"),
+  adapted_kaplan_meier = c("logit", "wald", "greenwood_logit", "greenwood_wald"),
+  parametric_mixture = "likelihood_ratio"
+)
+
+# The CI option to use for each of `method`, as a list named by method. `CI_method` is
+# NULL (every default), one option valid for every method, or a vector named by method.
+resolve_ci_methods <- function(CI_method, method) {
+  bad_type <- function() {
+    stop("`CI_method` must be NULL, a single option, or a vector named by method, ",
+         'e.g. c(naive = "jeffreys").', call. = FALSE)
+  }
+  chosen <- stats::setNames(lapply(method, function(m) cfr_ci_options[[m]][1]), method)
+  if (is.null(CI_method)) return(chosen)
+  if (is.list(CI_method)) CI_method <- unlist(CI_method)
+  if (!is.character(CI_method) || length(CI_method) == 0 || anyNA(CI_method)) bad_type()
+
+  if (is.null(names(CI_method))) {
+    if (length(CI_method) != 1) bad_type()
+    for (m in method) chosen[[m]] <- CI_method
+  } else {
+    if (any(!nzchar(names(CI_method))) || anyDuplicated(names(CI_method))) bad_type()
+    extra <- setdiff(names(CI_method), method)
+    if (length(extra) > 0) {
+      stop("`CI_method` is named for method(s) not in `method`: ",
+           paste0('"', extra, '"', collapse = ", "), ".", call. = FALSE)
+    }
+    for (m in names(CI_method)) chosen[[m]] <- CI_method[[m]]
+  }
+  for (m in method) {
+    allowed <- cfr_ci_options[[m]]
+    if (!chosen[[m]] %in% allowed) {
+      stop('For method "', m, '", `CI_method` must be NULL or one of: ',
+           paste0('"', allowed, '"', collapse = ", "), ".", call. = FALSE)
+    }
+  }
+  chosen
+}
 
 # Check that the (already format-checked) dataset has what the chosen method needs.
 check_method_inputs <- function(data, dataset_type, method, delay_dist = NULL) {
@@ -313,7 +385,9 @@ resolve_time_points <- function(time_points, data, dataset_type) {
 #            adds `time` = days from start to outcome (or to tp if censored).
 data_at_time <- function(data, dataset_type, tp) {
   if (dataset_type == "count") {
-    return(data[data$date <= tp, , drop = FALSE])
+    d <- data[data$date <= tp, , drop = FALSE]
+    attr(d, "analysis_date") <- tp
+    return(d)
   }
   d <- data[data$start_date <= tp, , drop = FALSE]
   observed <- !is.na(d$event) & !is.na(d$outcome_date) & d$outcome_date <= tp
@@ -388,9 +462,10 @@ cfr_resolved <- function(data, dataset_type, CI_method, alpha){
 cfr_delay_adjusted <- function(data, dataset_type, CI_method, alpha,
                                delay_dist, parametric_delay_type){
   if (dataset_type == "count") {
-    # new cases at each date, and the age in days of each batch at the last date
+    # new cases at each date, and the age in days of each batch at the analysis date
+    # (which may be later than the last report)
     cases_daily <- diff(c(0, data$cases_total))
-    ages <- as.numeric(max(data$date) - data$date)
+    ages <- as.numeric(attr(data, "analysis_date") - data$date)
     total_deaths <- data$deaths_total[nrow(data)]
   } else {
     tp <- attr(data, "analysis_date")
@@ -428,13 +503,15 @@ severity_profile_likelihood <- function(total_cases, total_deaths, total_outcome
                                         p_mid, alpha, poisson_threshold = 1000) {
   na3 <- rep(NA_real_, 3)
   if (sum(c(total_cases, total_deaths, total_outcomes) == 0) >= 2) return(na3)
-  if (total_outcomes < total_deaths) {
-    warning("Total deaths (", total_deaths, ") exceed expected known outcomes (",
-            round(total_outcomes), "); returning NA.", call. = FALSE)
-    return(na3)
-  }
   n <- round(total_outcomes)
   k <- round(total_deaths)
+  # the likelihood is binomial in k deaths out of n trials, so it needs k <= n
+  # (compared after rounding, as the likelihood uses them)
+  if (k > n) {
+    warning("Total deaths (", total_deaths, ") exceed expected known outcomes (",
+            n, "); returning NA.", call. = FALSE)
+    return(na3)
+  }
   p_grid <- seq(1e-4, 1, by = 1e-4)
   if (total_cases < poisson_threshold || p_mid >= 0.05) {
     loglik <- dbinom(k, n, p_grid, log = TRUE)

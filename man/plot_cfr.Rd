@@ -10,7 +10,10 @@ plot_cfr(
   type = "by_date",
   colours = NULL,
   ylim = c(0, 1),
-  dashed_ci = FALSE
+  dashed_ci = FALSE,
+  data = NULL,
+  separate = FALSE,
+  date_range = NULL
 )
 }
 \arguments{
@@ -29,13 +32,31 @@ own fixed colour. Otherwise either a vector named by method, e.g.
 or an unnamed vector, used for the methods in the order they first appear in \code{cfr}.}
 
 \item{ylim}{Range of the y axis, as \code{c(lower, upper)}. The default \code{c(0, 1)} shows
-the whole possible range of the CFR, so plots are comparable; use something
-narrower, e.g. \code{c(0.4, 0.8)}, to zoom in. Values outside it are cut off.}
+the whole possible range of the CFR so plots are comparable. Values outside it are cut off.}
 
 \item{dashed_ci}{\code{"by_date"} only. If \code{FALSE} (the default), the confidence interval
 is a shaded band. If \code{TRUE}, the band is made lighter and its edges are drawn as
 dashed lines in the method's colour, which makes overlapping intervals easier to
 tell apart. Ignored if \code{plot_ci = FALSE}.}
+
+\item{data}{\code{"by_date"} only. The dataset the estimates came from, in the form made by
+\code{\link[=prepare_dataset]{prepare_dataset()}} (count or linelist, found from its columns). If given, a
+cumulative outbreak curve is drawn underneath, using all of the data, not just
+what was known at each time point. For a linelist, cases are counted on their start
+date and deaths and recoveries on their outcome date; for count data the
+cumulative counts are drawn as they are. Recoveries are drawn only if there are
+any. The default \code{NULL} draws no curve.}
+
+\item{separate}{\code{"by_date"} only. If \code{TRUE}, each method (or each name, if you named
+the list) is drawn in its own panel, one above another on a shared dates axis. The
+default \code{FALSE} draws all methods in one panel.}
+
+\item{date_range}{\code{"by_date"} only. Optionally limit the dates a method is drawn over,
+e.g. where it is not meaningful. A named list with one entry per method (named as in
+the results, or by your list names), each \code{c(from, to)}; use \code{NA} for no limit at one
+end, e.g. \code{list(resolved = as.Date(c("2018-09-01", NA)))}. Methods not listed are drawn
+over all their dates. Only the plot is affected, not the estimates. The default
+\code{NULL} limits nothing.}
 }
 \value{
 \code{NULL}, invisibly. The plot is drawn as a side effect.
@@ -55,6 +76,11 @@ point with its confidence interval as a vertical bar. Axis labels are either met
 or names given in the list cfr_estimates inputted.
 }
 
+For \code{"by_date"} there are two optional extras. Give your dataset as \code{data} to add a
+cumulative outbreak curve underneath (cumulative cases, deaths and, if there are
+any, recoveries, on the same dates axis). Set \code{separate = TRUE} to draw each method
+in its own panel, stacked above the curve, instead of all together.
+
 To compare methods, run \code{\link[=estimate_cfr]{estimate_cfr()}} once per method and give the results as a
 list (see the examples). If the list is named, the names are used in place of the
 method names, so you can also compare different settings of one method (for example
@@ -72,6 +98,12 @@ cases <- data.frame(start_date = start,
 # one method over time
 over_time <- estimate_cfr(cases, "naive", dataset_type = "linelist", time_points = "all")
 plot_cfr(over_time)
+
+# with the outbreak curve underneath, and each method in its own panel
+several <- estimate_cfr(cases, c("naive", "resolved"), dataset_type = "linelist",
+                        time_points = "all")
+plot_cfr(several, data = cases)
+plot_cfr(several, data = cases, separate = TRUE)
 
 # several methods at the final time point
 both <- list(estimate_cfr(cases, "naive", dataset_type = "linelist"),

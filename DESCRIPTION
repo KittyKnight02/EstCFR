@@ -12,3 +12,7 @@ Imports:
     stats,
     graphics,
     grDevices
+Suggests:
+    testthat (>= 3.0.0),
+    survival
+Config/testthat/edition: 3

@@ -13,7 +13,8 @@ plot_cfr(
   dashed_ci = FALSE,
   data = NULL,
   separate = FALSE,
-  date_range = NULL
+  date_range = NULL,
+  main = NULL
 )
 }
 \arguments{
@@ -57,6 +58,9 @@ the results, or by your list names), each \code{c(from, to)}; use \code{NA} for 
 end, e.g. \code{list(resolved = as.Date(c("2018-09-01", NA)))}. Methods not listed are drawn
 over all their dates. Only the plot is affected, not the estimates. The default
 \code{NULL} limits nothing.}
+
+\item{main}{A title for the plot, e.g. \code{"Kikwit, 1995, Zaire ebolavirus"}. The default
+\code{NULL} draws no title for \code{"by_date"} plots, and the date for \code{"once"} plots.}
 }
 \value{
 \code{NULL}, invisibly. The plot is drawn as a side effect.

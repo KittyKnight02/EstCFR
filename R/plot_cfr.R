@@ -53,6 +53,8 @@
 #'   end, e.g. `list(resolved = as.Date(c("2018-09-01", NA)))`. Methods not listed are drawn
 #'   over all their dates. Only the plot is affected, not the estimates. The default
 #'   `NULL` limits nothing.
+#' @param main A title for the plot, e.g. `"Kikwit, 1995, Zaire ebolavirus"`. The default
+#'   `NULL` draws no title for `"by_date"` plots, and the date for `"once"` plots.
 #' @return `NULL`, invisibly. The plot is drawn as a side effect.
 #' @importFrom graphics plot axis axis.Date polygon lines points segments arrows legend par
 #' @importFrom graphics layout mtext
@@ -89,8 +91,11 @@
 #'          type = "once")
 plot_cfr <- function(cfr_estimates, plot_ci = TRUE, type = "by_date", colours = NULL,
                      ylim = c(0, 1), dashed_ci = FALSE, data = NULL, separate = FALSE,
-                     date_range = NULL) {
+                     date_range = NULL, main = NULL) {
   cfr <- combine_results(cfr_estimates)
+  if (!is.null(main) && (!is.character(main) || length(main) != 1 || is.na(main))) {
+    stop("`main` must be a single piece of text, or NULL.", call. = FALSE)
+  }
   if (!is.logical(plot_ci) || length(plot_ci) != 1 || is.na(plot_ci)) {
     stop("`plot_ci` must be TRUE or FALSE.", call. = FALSE)
   }
@@ -127,14 +132,14 @@ plot_cfr <- function(cfr_estimates, plot_ci = TRUE, type = "by_date", colours = 
            '`time_points = "all"` (or several dates) in estimate_cfr(), or `type = "once"`.',
            call. = FALSE)
     }
-    plot_cfr_by_date(cfr, methods, cols, plot_ci, ylim, dashed_ci, curve, separate)
+    plot_cfr_by_date(cfr, methods, cols, plot_ci, ylim, dashed_ci, curve, separate, main)
   } else {
     if (n_times > 1) {
       stop('`type = "once"` needs a single time point, but `cfr` has ', n_times,
            ". Select one time point first, e.g. cfr[cfr$time_point == max(cfr$time_point), ].",
            call. = FALSE)
     }
-    plot_cfr_once(cfr, methods, cols, plot_ci, ylim)
+    plot_cfr_once(cfr, methods, cols, plot_ci, ylim, main)
   }
   invisible(NULL)
 }
@@ -281,7 +286,7 @@ outbreak_curve <- function(data) {
 curve_colours <- c(cases = "#444444", deaths = "#d62728", recoveries = "#2ca02c")
 
 plot_cfr_by_date <- function(cfr, methods, cols, plot_ci, ylim, dashed_ci,
-                             curve = NULL, separate = FALSE) {
+                             curve = NULL, separate = FALSE, main = NULL) {
   groups <- if (separate) as.list(methods) else list(methods)
   has_curve <- !is.null(curve)
   xlim <- range(c(cfr$time_point, curve$date))
@@ -294,9 +299,11 @@ plot_cfr_by_date <- function(cfr, methods, cols, plot_ci, ylim, dashed_ci,
 
   for (i in seq_along(groups)) {
     last <- i == length(groups) && !has_curve
-    par(mar = c(if (last) 4 else 0.5, 4, if (i == 1 && !separate) 4.5 else 1.5, 1))
+    top <- (if (i == 1 && !separate) 4.5 else 1.5) + (if (i == 1 && !is.null(main)) 1.5 else 0)
+    par(mar = c(if (last) 4 else 0.5, 4, top, 1))
     draw_cfr_panel(cfr, groups[[i]], cols, plot_ci, ylim, dashed_ci, xlim,
                    show_dates = last, legend_above = !separate, label = separate)
+    if (i == 1 && !is.null(main)) mtext(main, side = 3, line = top - 1.7, font = 2, cex = 1.1)
   }
   if (has_curve) {
     par(mar = c(4, 4, 2.5, 1))
@@ -304,12 +311,23 @@ plot_cfr_by_date <- function(cfr, methods, cols, plot_ci, ylim, dashed_ci,
   }
 }
 
+# The dates axis shared by the panels: the same ticks in every panel, and labels that always
+# include the year ("14 Mar 1995", or "Mar 1995" when the dates span more than 4 months).
+# The plot's box serves as the axis line.
+date_axis <- function(xlim, labels = TRUE) {
+  xlim <- as.Date(xlim, origin = "1970-01-01")
+  at <- pretty(xlim, n = 6)
+  at <- at[at >= xlim[1] & at <= xlim[2]]
+  fmt <- if (as.numeric(diff(xlim)) > 120) "%b %Y" else "%d %b %Y"
+  axis.Date(1, at = at, labels = if (labels) format(at, fmt) else FALSE, lwd = 0, lwd.ticks = 1)
+}
+
 # One panel of CFR estimates for the given methods.
 draw_cfr_panel <- function(cfr, methods, cols, plot_ci, ylim, dashed_ci, xlim,
                            show_dates, legend_above, label) {
   plot(NA, xlim = xlim, ylim = ylim, xaxt = "n", xlab = if (show_dates) "Date" else "",
        ylab = "CFR")
-  axis.Date(1, x = xlim, labels = show_dates, lwd = if (show_dates) 1 else 0, lwd.ticks = 1)
+  date_axis(xlim, labels = show_dates)
 
   for (m in methods) {
     d <- cfr[cfr$method == m, , drop = FALSE]
@@ -352,7 +370,7 @@ draw_curve_panel <- function(curve, xlim) {
   show <- c("cases", "deaths", if (any(curve$recoveries > 0, na.rm = TRUE)) "recoveries")
   top <- max(unlist(curve[show]), na.rm = TRUE)
   plot(NA, xlim = xlim, ylim = c(0, top), xaxt = "n", xlab = "Date", ylab = "Cumulative count")
-  axis.Date(1, x = xlim, lwd = 0, lwd.ticks = 1)   # the plot box is the axis line
+  date_axis(xlim, labels = TRUE)
   for (k in show) lines(curve$date, curve[[k]], col = curve_colours[[k]], lwd = 2)
   # legend above the panel, to the left, so it never covers the lines
   usr <- par("usr")
@@ -362,14 +380,15 @@ draw_curve_panel <- function(curve, xlim) {
   mtext("Cumulative epidemic curve", side = 3, adj = 1, cex = 0.8, line = 0.2)
 }
 
-plot_cfr_once <- function(cfr, methods, cols, plot_ci, ylim) {
+plot_cfr_once <- function(cfr, methods, cols, plot_ci, ylim, main = NULL) {
   op <- par(mar = c(min(12, max(4, 1 + 0.6 * max(nchar(method_label(methods))))), 4, 3, 1))
   on.exit(par(op))
   d <- cfr[!duplicated(cfr$method), , drop = FALSE]
   d <- d[match(methods, d$method), , drop = FALSE]
   x <- seq_along(methods)
   plot(NA, xlim = c(0.5, length(methods) + 0.5), ylim = ylim, xaxt = "n",
-       xlab = "", ylab = "CFR", main = format(cfr$time_point[1]))
+       xlab = "", ylab = "CFR",
+       main = if (is.null(main)) format(cfr$time_point[1]) else main)
   axis(1, at = x, labels = method_label(methods), las = 2)
   if (plot_ci) {
     ok <- !is.na(d$ci_lower) & !is.na(d$ci_upper)
